@@ -55,7 +55,7 @@
 #define LVGL_BUF_LINES 40
 
 // Incrementar VERSION_CODE a cada firmware publicado via OTA.
-static const uint32_t FIRMWARE_VERSION_CODE = 2026102450UL;
+static const uint32_t FIRMWARE_VERSION_CODE = 2026102453UL;
 static const uint32_t OTA_CHECK_INTERVAL_MS = 6UL * 60UL * 60UL * 1000UL;
 static const char *OTA_MANIFEST_PATH = "/firmware/manifest.json";
 static const char *OTA_BINARY_PATH = "/firmware/token_quota_display.bin";
@@ -79,6 +79,9 @@ static const uint32_t COLOR_SURFACE_ALT = 0x27313D;
 static const uint32_t COLOR_TRACK = 0x1E2A40;
 static const uint32_t COLOR_TEXT = 0xDCE4EC;
 static const uint32_t COLOR_MUTED = 0xB7C0CA;
+// Texto principal das páginas de modelo: mantém contraste alto sem o branco
+// estourado que acentua o halo no painel circular.
+static const uint32_t COLOR_PAGE_TEXT = 0xC7D0DA;
 // Cores deliberadamente separadas por matiz para leitura rápida no carrossel.
 static const uint32_t COLOR_CLAUDE = 0xF2A36B;
 static const uint32_t COLOR_CODEX = 0x20C997;
@@ -208,9 +211,13 @@ struct DetailUI {
   lv_obj_t *bar_session;
   lv_obj_t *bar_week;
   lv_obj_t *label_session_pct;
+  lv_obj_t *label_session_pct_weight;
   lv_obj_t *label_week_pct;
+  lv_obj_t *label_week_pct_weight;
   lv_obj_t *label_session_reset;
+  lv_obj_t *label_session_reset_weight;
   lv_obj_t *label_week_reset;
+  lv_obj_t *label_week_reset_weight;
   lv_obj_t *label_insight;
   lv_obj_t *label_status;
   lv_obj_t *mascot;
@@ -230,8 +237,10 @@ struct WeeklyUI {
   lv_obj_t *mascot;
   lv_obj_t *bar_week;
   lv_obj_t *label_used;
+  lv_obj_t *label_used_weight;
   lv_obj_t *label_remaining;
   lv_obj_t *label_reset;
+  lv_obj_t *label_reset_weight;
   lv_obj_t *label_source;
   lv_obj_t *label_status;
   uint32_t brand_color;
@@ -458,6 +467,47 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text, uint32_t color,
   lv_obj_set_style_text_font(label, font, 0);
   lv_obj_align(label, align, x, y);
   return label;
+}
+
+static lv_obj_t *make_weighted_label(lv_obj_t *parent, const char *text,
+                                     uint32_t color, uint32_t weight_color,
+                                     lv_opa_t weight_opa,
+                                     const lv_font_t *font, lv_align_t align,
+                                     int x, int y,
+                                     lv_obj_t **weight) {
+  // A camada deslocada fica atrás e é translúcida. Assim ela reforça as
+  // bordas do glifo sem criar uma segunda cópia branca brilhante.
+  *weight = make_label(parent, text, weight_color, font, align, x + 1, y);
+  lv_obj_set_style_text_opa(*weight, weight_opa, 0);
+  return make_label(parent, text, color, font, align, x, y);
+}
+
+static uint32_t model_title_color(uint32_t brand_color) {
+  // O Grok é monocromático; o tom suavizado conserva a leitura sem competir
+  // com os títulos coloridos nem produzir uma mancha branca no display.
+  return brand_color == COLOR_GROK ? COLOR_MUTED : brand_color;
+}
+
+static lv_obj_t *make_model_title(lv_obj_t *parent, const char *text,
+                                  uint32_t brand_color, const lv_font_t *font,
+                                  lv_align_t align, int x, int y,
+                                  lv_obj_t **weight) {
+  uint32_t color = model_title_color(brand_color);
+  return make_weighted_label(parent, text, color, color, LV_OPA_50, font,
+                             align, x, y, weight);
+}
+
+static lv_obj_t *make_model_value(lv_obj_t *parent, const char *text,
+                                  const lv_font_t *font, lv_align_t align,
+                                  int x, int y, lv_obj_t **weight) {
+  return make_weighted_label(parent, text, COLOR_PAGE_TEXT, COLOR_PAGE_TEXT,
+                             LV_OPA_50, font, align, x, y, weight);
+}
+
+static void set_weighted_label_text(lv_obj_t *label, lv_obj_t *weight,
+                                    const char *text) {
+  lv_label_set_text(label, text);
+  if (weight) lv_label_set_text(weight, text);
 }
 
 static void style_screen(lv_obj_t *screen) {
@@ -897,37 +947,42 @@ static void build_detail_screen(DetailUI &ui, PageIndex page, const char *name,
   ui.sweat = NULL;
   ui.bar_session = NULL;
   ui.bar_week = NULL;
+  ui.label_session_pct_weight = NULL;
+  ui.label_week_pct_weight = NULL;
+  ui.label_session_reset_weight = NULL;
+  ui.label_week_reset_weight = NULL;
   ui.label_insight = NULL;
   ui.label_status = NULL;
 
-  make_label(ui.screen, name, brand_color, &lv_font_montserrat_20,
-             LV_ALIGN_TOP_MID, 0, 20);
+  lv_obj_t *title_weight = NULL;
+  make_model_title(ui.screen, name, brand_color, &lv_font_montserrat_20,
+                   LV_ALIGN_TOP_MID, 0, 20, &title_weight);
 
   lv_obj_t *session_panel = make_card(ui.screen, 55);
   lv_obj_set_size(session_panel, 190, 66);
   make_label(session_panel, "5 HORAS", brand_color, &lv_font_montserrat_12,
              LV_ALIGN_TOP_LEFT, 14, 9);
-  ui.label_session_pct = make_label(
-    session_panel, "--%", COLOR_TEXT, &lv_font_montserrat_20,
-    LV_ALIGN_TOP_LEFT, 14, 28);
+  ui.label_session_pct = make_model_value(
+    session_panel, "--%", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 14, 28,
+    &ui.label_session_pct_weight);
   make_label(session_panel, "REINICIA", COLOR_MUTED, &lv_font_montserrat_12,
              LV_ALIGN_TOP_RIGHT, -14, 9);
-  ui.label_session_reset = make_label(
-    session_panel, "--", COLOR_TEXT, &lv_font_montserrat_20,
-    LV_ALIGN_TOP_RIGHT, -14, 28);
+  ui.label_session_reset = make_model_value(
+    session_panel, "--", &lv_font_montserrat_20, LV_ALIGN_TOP_RIGHT, -14, 28,
+    &ui.label_session_reset_weight);
 
   lv_obj_t *week_panel = make_card(ui.screen, 128);
   lv_obj_set_size(week_panel, 190, 66);
   make_label(week_panel, "7 DIAS", brand_color, &lv_font_montserrat_12,
              LV_ALIGN_TOP_LEFT, 14, 9);
-  ui.label_week_pct = make_label(
-    week_panel, "--%", COLOR_TEXT, &lv_font_montserrat_20,
-    LV_ALIGN_TOP_LEFT, 14, 28);
+  ui.label_week_pct = make_model_value(
+    week_panel, "--%", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 14, 28,
+    &ui.label_week_pct_weight);
   make_label(week_panel, "REINICIA", COLOR_MUTED, &lv_font_montserrat_12,
              LV_ALIGN_TOP_RIGHT, -14, 9);
-  ui.label_week_reset = make_label(
-    week_panel, "--", COLOR_TEXT, &lv_font_montserrat_20,
-    LV_ALIGN_TOP_RIGHT, -14, 28);
+  ui.label_week_reset = make_model_value(
+    week_panel, "--", &lv_font_montserrat_20, LV_ALIGN_TOP_RIGHT, -14, 28,
+    &ui.label_week_reset_weight);
   make_page_dots(ui.screen, page);
 }
 
@@ -988,23 +1043,28 @@ static void build_weekly_screen(WeeklyUI &ui, PageIndex page, const char *name,
   style_screen(ui.screen);
   ui.mascot = NULL;
   ui.bar_week = NULL;
+  ui.label_used_weight = NULL;
+  ui.label_reset_weight = NULL;
   ui.label_remaining = NULL;
   ui.label_source = NULL;
   ui.label_status = NULL;
 
-  make_label(ui.screen, name, brand_color, &lv_font_montserrat_20,
-             LV_ALIGN_TOP_MID, 0, 28);
+  lv_obj_t *title_weight = NULL;
+  make_model_title(ui.screen, name, brand_color, &lv_font_montserrat_20,
+                   LV_ALIGN_TOP_MID, 0, 28, &title_weight);
 
   lv_obj_t *panel = make_card(ui.screen, 72);
   lv_obj_set_size(panel, 190, 98);
   make_label(panel, "SEMANAL", brand_color, &lv_font_montserrat_12,
              LV_ALIGN_TOP_LEFT, 16, 12);
-  ui.label_used = make_label(panel, "--%", COLOR_TEXT, &lv_font_montserrat_20,
-                             LV_ALIGN_TOP_LEFT, 16, 37);
+  ui.label_used = make_model_value(
+    panel, "--%", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 16, 37,
+    &ui.label_used_weight);
   make_label(panel, "REINICIA", COLOR_MUTED, &lv_font_montserrat_12,
              LV_ALIGN_TOP_RIGHT, -16, 12);
-  ui.label_reset = make_label(panel, "--", COLOR_TEXT, &lv_font_montserrat_20,
-                              LV_ALIGN_TOP_RIGHT, -16, 37);
+  ui.label_reset = make_model_value(
+    panel, "--", &lv_font_montserrat_20, LV_ALIGN_TOP_RIGHT, -16, 37,
+    &ui.label_reset_weight);
   make_page_dots(ui.screen, page);
 }
 
@@ -1120,19 +1180,19 @@ static void update_weekly_detail(WeeklyUI &ui, const WeeklyQuota &quota,
   (void)provider;
   char text[32];
   if (!quota.available || quota.token_only || quota.remaining_pct < 0) {
-    lv_label_set_text(ui.label_used, "--");
-    lv_label_set_text(ui.label_reset, "--");
+    set_weighted_label_text(ui.label_used, ui.label_used_weight, "--");
+    set_weighted_label_text(ui.label_reset, ui.label_reset_weight, "--");
     return;
   }
 
   snprintf(text, sizeof(text), "%d%%", quota.used_pct);
-  lv_label_set_text(ui.label_used, text);
+  set_weighted_label_text(ui.label_used, ui.label_used_weight, text);
   if (quota.reset_min < 0) {
-    lv_label_set_text(ui.label_reset, "--");
+    set_weighted_label_text(ui.label_reset, ui.label_reset_weight, "--");
   } else {
     char duration[20];
     format_duration(countdown_minutes(quota.reset_min), duration, sizeof(duration));
-    lv_label_set_text(ui.label_reset, duration);
+    set_weighted_label_text(ui.label_reset, ui.label_reset_weight, duration);
   }
 }
 
@@ -1149,26 +1209,27 @@ static void format_tokens(uint64_t tokens, char *buffer, size_t size) {
   }
 }
 
-static void set_reset_label(lv_obj_t *label, int base_minutes) {
+static void set_reset_label_pair(lv_obj_t *label, lv_obj_t *weight,
+                                 int base_minutes) {
   if (base_minutes < 0) {
-    lv_label_set_text(label, "--");
+    set_weighted_label_text(label, weight, "--");
     return;
   }
   if (countdown_minutes(base_minutes) == 0) {
-    lv_label_set_text(label, "aguarda");
+    set_weighted_label_text(label, weight, "aguarda");
     return;
   }
   char duration[20];
   format_duration(countdown_minutes(base_minutes), duration, sizeof(duration));
-  lv_label_set_text(label, duration);
+  set_weighted_label_text(label, weight, duration);
 }
 
 static void update_detail(DetailUI &ui, const ModelQuota &quota) {
   char pct[12];
   snprintf(pct, sizeof(pct), "%d%%", quota.session_pct);
-  lv_label_set_text(ui.label_session_pct, pct);
+  set_weighted_label_text(ui.label_session_pct, ui.label_session_pct_weight, pct);
   snprintf(pct, sizeof(pct), "%d%%", quota.week_pct);
-  lv_label_set_text(ui.label_week_pct, pct);
+  set_weighted_label_text(ui.label_week_pct, ui.label_week_pct_weight, pct);
 
   if (ui.bar_session) {
     lv_bar_set_value(ui.bar_session, quota.session_pct, LV_ANIM_ON);
@@ -1180,11 +1241,15 @@ static void update_detail(DetailUI &ui, const ModelQuota &quota) {
   }
 
   if (quota.session_pct == 0 && quota.session_reset_min < 0) {
-    lv_label_set_text(ui.label_session_reset, "livre");
+    set_weighted_label_text(ui.label_session_reset,
+                            ui.label_session_reset_weight, "livre");
   } else {
-    set_reset_label(ui.label_session_reset, quota.session_reset_min);
+    set_reset_label_pair(ui.label_session_reset,
+                         ui.label_session_reset_weight,
+                         quota.session_reset_min);
   }
-  set_reset_label(ui.label_week_reset, quota.week_reset_min);
+  set_reset_label_pair(ui.label_week_reset, ui.label_week_reset_weight,
+                       quota.week_reset_min);
 
   char tokens[24];
   char insight[64];
@@ -1234,10 +1299,18 @@ static void update_countdowns() {
   if (g_summary.label_codex_reset)
     lv_label_set_text(g_summary.label_codex_reset, text);
 
-  set_reset_label(g_claude_ui.label_session_reset, g_quota.claude.session_reset_min);
-  set_reset_label(g_claude_ui.label_week_reset, g_quota.claude.week_reset_min);
-  set_reset_label(g_codex_ui.label_session_reset, g_quota.codex.session_reset_min);
-  set_reset_label(g_codex_ui.label_week_reset, g_quota.codex.week_reset_min);
+  set_reset_label_pair(g_claude_ui.label_session_reset,
+                       g_claude_ui.label_session_reset_weight,
+                       g_quota.claude.session_reset_min);
+  set_reset_label_pair(g_claude_ui.label_week_reset,
+                       g_claude_ui.label_week_reset_weight,
+                       g_quota.claude.week_reset_min);
+  set_reset_label_pair(g_codex_ui.label_session_reset,
+                       g_codex_ui.label_session_reset_weight,
+                       g_quota.codex.session_reset_min);
+  set_reset_label_pair(g_codex_ui.label_week_reset,
+                       g_codex_ui.label_week_reset_weight,
+                       g_quota.codex.week_reset_min);
   update_weekly_detail(g_gemini_ui, g_quota.gemini, "Gemini");
   update_weekly_detail(g_grok_ui, g_quota.grok, "Grok");
   update_weekly_summary();
@@ -1707,6 +1780,10 @@ static bool apply_quota(const char *body, uint32_t received) {
 
 void setup() {
   Serial.begin(115200);
+  Serial.printf("Firmware OTA smoke test: versão %lu\n",
+                (unsigned long)FIRMWARE_VERSION_CODE);
+  Serial.printf("Firmware USB smoke test: versão %lu\n",
+                (unsigned long)FIRMWARE_VERSION_CODE);
 
   pinMode(PIN_LCD_BL, OUTPUT);
   digitalWrite(PIN_LCD_BL, HIGH);
